@@ -34,6 +34,15 @@ export default class AnthropicProvider extends BaseProvider {
       maxCompletionTokens: 128000,
     },
 
+    // Claude Sonnet 4.6: 200k context, 64k output limit
+    {
+      name: 'claude-sonnet-4-6',
+      label: 'Claude Sonnet 4.6',
+      provider: 'Anthropic',
+      maxTokenAllowed: 200000,
+      maxCompletionTokens: 64000,
+    },
+
     // Claude Opus 4: 200k context, 32k output limit (latest flagship model)
     {
       name: 'claude-opus-4-20250514',

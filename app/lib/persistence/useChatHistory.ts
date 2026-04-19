@@ -16,21 +16,21 @@ import {
   getSnapshot,
   setSnapshot,
   type IChatMetadata,
+  type ChatHistoryItem,
 } from './db';
+import {
+  serverGetMessages,
+  serverSetMessages,
+  serverGetSnapshot,
+  serverSetSnapshot,
+} from './serverStorage';
 import type { FileMap } from '~/lib/stores/files';
 import type { Snapshot } from './types';
 import { webcontainer } from '~/lib/webcontainer';
 import { detectProjectCommands, createCommandActionsString } from '~/utils/projectCommands';
 import type { ContextAnnotation } from '~/types/context';
 
-export interface ChatHistoryItem {
-  id: string;
-  urlId?: string;
-  description?: string;
-  messages: Message[];
-  timestamp: string;
-  metadata?: IChatMetadata;
-}
+export type { ChatHistoryItem };
 
 const persistenceEnabled = !import.meta.env.VITE_DISABLE_PERSISTENCE;
 
@@ -64,8 +64,8 @@ export function useChatHistory() {
 
     if (mixedId) {
       Promise.all([
-        getMessages(db, mixedId),
-        getSnapshot(db, mixedId), // Fetch snapshot from DB
+        serverGetMessages(mixedId).then((s) => s ?? getMessages(db, mixedId)),
+        serverGetSnapshot(mixedId).then((s) => s ?? getSnapshot(db, mixedId)),
       ])
         .then(async ([storedMessages, snapshot]) => {
           if (storedMessages && storedMessages.messages.length > 0) {
@@ -129,7 +129,8 @@ export function useChatHistory() {
                   id: storedMessages.messages[snapshotIndex].id,
                   role: 'assistant',
 
-                  // Combine followup message and the artifact with files and command actions
+                  // Only restore files here — shell commands (npm install, start) are appended
+                  // in a separate message so they don't block the "Creating initial files" spinner.
                   content: `Bolt Restored your chat from a snapshot. You can revert this message to load the full chat history.
                   <boltArtifact id="restored-project-setup" title="Restored Project & Setup" type="bundled">
                   ${Object.entries(snapshot?.files || {})
@@ -145,9 +146,8 @@ ${value.content}
                       }
                     })
                     .join('\n')}
-                  ${commandActionsString} 
                   </boltArtifact>
-                  `, // Added commandActionsString, followupMessage, updated id and title
+                  `,
                   annotations: [
                     'no-store',
                     ...(summary
@@ -162,12 +162,21 @@ ${value.content}
                   ],
                 },
 
-                // Remove the separate user and assistant messages for commands
-                /*
-                 *...(commands !== null // This block is no longer needed
-                 *  ? [ ... ]
-                 *  : []),
-                 */
+                // Shell commands (npm install + start) in a separate non-bundled artifact
+                // so they don't block the file-restore spinner.
+                ...(commandActionsString
+                  ? [
+                      {
+                        id: generateId(),
+                        role: 'assistant' as const,
+                        content: `<boltArtifact id="restored-project-commands" title="Start Dev Server">
+                  ${commandActionsString}
+                  </boltArtifact>`,
+                        annotations: ['no-store'],
+                      },
+                    ]
+                  : []),
+
                 ...filteredMessages,
               ];
               restoreSnapshot(mixedId);
@@ -213,7 +222,10 @@ ${value.content}
 
       // localStorage.setItem(`snapshot:${id}`, JSON.stringify(snapshot)); // Remove localStorage usage
       try {
-        await setSnapshot(db, id, snapshot);
+        await Promise.all([
+          setSnapshot(db, id, snapshot),
+          serverSetSnapshot(id, snapshot),
+        ]);
       } catch (error) {
         console.error('Failed to save snapshot:', error);
         toast.error('Failed to save chat snapshot.');
@@ -266,7 +278,10 @@ ${value.content}
       }
 
       try {
-        await setMessages(db, id, initialMessages, urlId, description.get(), undefined, metadata);
+        await Promise.all([
+          setMessages(db, id, initialMessages, urlId, description.get(), undefined, metadata),
+          serverSetMessages(id, initialMessages, urlId, description.get(), undefined, metadata),
+        ]);
         chatMetadata.set(metadata);
       } catch (error) {
         toast.error('Failed to update chat metadata');
@@ -332,15 +347,26 @@ ${value.content}
         return;
       }
 
-      await setMessages(
-        db,
-        finalChatId, // Use the potentially updated chatId
-        [...archivedMessages, ...messages],
-        urlId,
-        description.get(),
-        undefined,
-        chatMetadata.get(),
-      );
+      const allMessages = [...archivedMessages, ...messages];
+      await Promise.all([
+        setMessages(
+          db,
+          finalChatId,
+          allMessages,
+          _urlId,
+          description.get(),
+          undefined,
+          chatMetadata.get(),
+        ),
+        serverSetMessages(
+          finalChatId,
+          allMessages,
+          _urlId,
+          description.get(),
+          undefined,
+          chatMetadata.get(),
+        ),
+      ]);
     },
     duplicateCurrentChat: async (listItemId: string) => {
       if (!db || (!mixedId && !listItemId)) {

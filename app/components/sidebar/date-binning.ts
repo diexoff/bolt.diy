@@ -10,7 +10,8 @@ export function binDates(_list: ChatHistoryItem[]) {
   const bins: Array<Bin> = [];
 
   list.forEach((item) => {
-    const category = dateCategory(new Date(item.timestamp));
+    const date = item.timestamp ? new Date(item.timestamp) : new Date();
+    const category = dateCategory(isNaN(date.getTime()) ? new Date() : date);
 
     if (!(category in binLookup)) {
       const bin = {

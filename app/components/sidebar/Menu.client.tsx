@@ -7,6 +7,7 @@ import { ControlPanel } from '~/components/@settings/core/ControlPanel';
 import { SettingsButton, HelpButton } from '~/components/ui/SettingsButton';
 import { Button } from '~/components/ui/Button';
 import { db, deleteById, getAll, chatId, type ChatHistoryItem, useChatHistory } from '~/lib/persistence';
+import { serverGetAll, serverDeleteById, isServerStorageAvailable } from '~/lib/persistence/serverStorage';
 import { cubicEasingFn } from '~/utils/easings';
 import { HistoryItem } from './HistoryItem';
 import { binDates } from './date-binning';
@@ -80,12 +81,18 @@ export const Menu = () => {
   });
 
   const loadEntries = useCallback(() => {
-    if (db) {
-      getAll(db)
+    isServerStorageAvailable().then((serverAvailable) => {
+      const source = serverAvailable
+        ? serverGetAll()
+        : db
+          ? getAll(db)
+          : Promise.resolve([] as ChatHistoryItem[]);
+
+      source
         .then((list) => list.filter((item) => item.urlId && item.description))
         .then(setList)
         .catch((error) => toast.error(error.message));
-    }
+    });
   }, []);
 
   const deleteChat = useCallback(
@@ -98,14 +105,14 @@ export const Menu = () => {
       try {
         const snapshotKey = `snapshot:${id}`;
         localStorage.removeItem(snapshotKey);
-        console.log('Removed snapshot for chat:', id);
       } catch (snapshotError) {
         console.error(`Error deleting snapshot for chat ${id}:`, snapshotError);
       }
 
-      // Delete the chat from the database
-      await deleteById(db, id);
-      console.log('Successfully deleted chat:', id);
+      await Promise.all([
+        db ? deleteById(db, id) : Promise.resolve(),
+        isServerStorageAvailable().then((ok) => (ok ? serverDeleteById(id) : Promise.resolve())),
+      ]);
     },
     [db],
   );
